@@ -22,7 +22,7 @@ def head_server_url() -> Iterator[str]:
 
         def do_GET(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler
             self.do_HEAD()
-            if self.path != "/205":
+            if self.path not in ("/205", "/304"):
                 self.wfile.write(b'{"message": "example"}')
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -96,12 +96,15 @@ def test_client_handles_empty_success_and_error_responses_in_sequence(base_url: 
     assert client.request("GET", "/api/users").body == original_users + [created.body]
 
 
-def test_client_handles_reset_content_without_decoding_a_body(head_server_url: str) -> None:
+@pytest.mark.parametrize("status", [205, 304])
+def test_client_handles_bodyless_status_without_decoding_json(
+    head_server_url: str, status: int
+) -> None:
     client = ApiClient(head_server_url)
 
-    response = client.request("GET", "/205")
+    response = client.request("GET", f"/{status}")
 
-    assert response.status == 205
+    assert response.status == status
     assert response.body is None
     following = client.request("GET", "/200")
     assert following.status == 200

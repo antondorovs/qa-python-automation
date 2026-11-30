@@ -35,6 +35,8 @@ class ApiClient:
             response = error
         with response:
             body = (
-                None if method == "HEAD" or response.status in (204, 205) else json.load(response)
+                None
+                if method == "HEAD" or response.status in (204, 205, 304)
+                else json.load(response)
             )
             return ApiResponse(response.status, body)
