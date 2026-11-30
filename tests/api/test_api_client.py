@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -13,17 +14,24 @@ pytestmark = [pytest.mark.api, pytest.mark.contract]
 def head_server_url() -> Iterator[str]:
     class Handler(BaseHTTPRequestHandler):
         def do_HEAD(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler
-            self.send_response(int(self.path.removeprefix("/")))
+            self.send_response(int(self.path.split("?")[0].removeprefix("/")))
             self.send_header("Content-Type", "application/json")
             # HEAD advertises the GET representation length but sends no body.
             length = 0 if self.path == "/205" else len(b'{"message": "example"}')
+            if self.path.endswith("?malformed"):
+                length = len(b"not-json")
             self.send_header("Content-Length", str(length))
             self.end_headers()
 
         def do_GET(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler
             self.do_HEAD()
             if self.path not in ("/205", "/304"):
-                self.wfile.write(b'{"message": "example"}')
+                body = (
+                    b"not-json"
+                    if self.path.endswith("?malformed")
+                    else b'{"message": "example"}'
+                )
+                self.wfile.write(body)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -106,6 +114,20 @@ def test_client_handles_bodyless_status_without_decoding_json(
 
     assert response.status == status
     assert response.body is None
+    following = client.request("GET", "/200")
+    assert following.status == 200
+    assert following.body == {"message": "example"}
+
+
+@pytest.mark.parametrize("status", [200, 404, 500])
+def test_client_exposes_malformed_json_and_can_make_another_request(
+    head_server_url: str, status: int
+) -> None:
+    client = ApiClient(head_server_url)
+
+    with pytest.raises(json.JSONDecodeError):
+        client.request("GET", f"/{status}?malformed")
+
     following = client.request("GET", "/200")
     assert following.status == 200
     assert following.body == {"message": "example"}
