@@ -307,3 +307,29 @@ def test_payment_status_controls_paid_order_coverage(
     assert {name: result.passed for name, result in results.items()} == {
         name: actual == BASELINE[name] for name, actual in expected.items()
     }
+
+
+@pytest.mark.data
+def test_paid_order_coverage_counts_orders_independently_of_payment_rows(fixture_sql: Path) -> None:
+    connection = load_fixture(fixture_sql)
+    try:
+        connection.executemany(
+            "INSERT INTO orders VALUES (?, 1, 'PAID', 25)", [(5,), (6,), (7,)]
+        )
+        connection.executemany(
+            "INSERT INTO payments VALUES (?, ?, 'SUCCESS')", [(2, 5), (3, 5), (4, 3)]
+        )
+        expected_missing = BASELINE["paid_without_payment"] + 2
+        results = {result.name: result.actual for result in evaluate_rules(connection)}
+        assert results == BASELINE | {"paid_without_payment": expected_missing}
+
+        for payment_id, order_id in [(5, 6), (6, 7)]:
+            connection.execute(
+                "INSERT INTO payments VALUES (?, ?, 'SUCCESS')", (payment_id, order_id)
+            )
+            expected_missing -= 1
+            results = {result.name: result.actual for result in evaluate_rules(connection)}
+            assert results == BASELINE | {"paid_without_payment": expected_missing}
+        assert results == BASELINE
+    finally:
+        connection.close()
