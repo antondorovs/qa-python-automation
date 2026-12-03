@@ -333,3 +333,24 @@ def test_paid_order_coverage_counts_orders_independently_of_payment_rows(fixture
         assert results == BASELINE
     finally:
         connection.close()
+
+
+@pytest.mark.data
+def test_orphan_orders_track_null_and_missing_users_through_repairs(fixture_sql: Path) -> None:
+    connection = load_fixture(fixture_sql)
+    try:
+        connection.executemany(
+            "INSERT INTO orders VALUES (?, ?, 'NEW', 25)", [(5, None), (6, 999)]
+        )
+        results = {result.name: result.actual for result in evaluate_rules(connection)}
+        assert results == BASELINE | {"orphan_orders": BASELINE["orphan_orders"] + 2}
+
+        connection.execute("INSERT INTO users VALUES (999, 'Casey', 'casey@example.com')")
+        results = {result.name: result.actual for result in evaluate_rules(connection)}
+        assert results == BASELINE | {"orphan_orders": BASELINE["orphan_orders"] + 1}
+
+        connection.execute("UPDATE orders SET user_id = 1 WHERE id = 5")
+        results = {result.name: result.actual for result in evaluate_rules(connection)}
+        assert results == BASELINE
+    finally:
+        connection.close()
