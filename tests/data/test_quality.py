@@ -30,7 +30,7 @@ def test_schema_contract(fixture_sql: Path) -> None:
         "orders": ["id", "user_id", "status", "amount"],
         "payments": ["id", "order_id", "status"],
     }
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         actual_columns = {
             table: [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
             for table in expected_columns
@@ -41,7 +41,7 @@ def test_schema_contract(fixture_sql: Path) -> None:
 @pytest.mark.data
 @pytest.mark.contract
 def test_known_quality_baseline(fixture_sql: Path) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         results = evaluate_rules(connection)
     assert {result.name: result.actual for result in results} == BASELINE
     assert all(result.passed for result in results)
@@ -49,7 +49,7 @@ def test_known_quality_baseline(fixture_sql: Path) -> None:
 
 @pytest.mark.data
 def test_new_bad_order_changes_baseline(fixture_sql: Path) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO orders VALUES (5, 999, 'PAID', -1)")
         results = {result.name: result for result in evaluate_rules(connection)}
     assert results["orphan_orders"].actual == BASELINE["orphan_orders"] + 1
@@ -69,7 +69,7 @@ def test_new_bad_order_changes_baseline(fixture_sql: Path) -> None:
     ],
 )
 def test_nonnumeric_order_amount_changes_only_its_rule(fixture_sql: Path, amount: object) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO orders VALUES (5, 1, 'NEW', ?)", (amount,))
         results = {result.name: result for result in evaluate_rules(connection)}
 
@@ -90,7 +90,7 @@ def test_nonnumeric_order_amount_changes_only_its_rule(fixture_sql: Path, amount
     ],
 )
 def test_numeric_order_amount_preserves_baseline(fixture_sql: Path, amount: object) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO orders VALUES (5, 1, 'NEW', ?)", (amount,))
         results = evaluate_rules(connection)
 
@@ -100,7 +100,7 @@ def test_numeric_order_amount_preserves_baseline(fixture_sql: Path, amount: obje
 
 @pytest.mark.data
 def test_nonnumeric_amount_rule_counts_each_bad_row(fixture_sql: Path) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.executemany(
             "INSERT INTO orders VALUES (?, 1, 'NEW', ?)",
             [(5, "unknown"), (6, b"\x01"), (7, "   "), (8, 42.5)],
@@ -125,7 +125,7 @@ def test_nonnumeric_amount_rule_counts_each_bad_row(fixture_sql: Path) -> None:
 def test_infinite_order_amount_changes_expected_rules(
     fixture_sql: Path, amount: object, extra_non_positive: int
 ) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO orders VALUES (5, 1, 'NEW', ?)", (amount,))
         results = {result.name: result for result in evaluate_rules(connection)}
 
@@ -149,7 +149,7 @@ def test_infinite_order_amount_changes_expected_rules(
     ],
 )
 def test_finite_amount_boundaries_preserve_other_rules(fixture_sql: Path, amount: float) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO orders VALUES (5, 1, 'NEW', ?)", (amount,))
         results = {result.name: result for result in evaluate_rules(connection)}
 
@@ -165,7 +165,7 @@ def test_finite_amount_boundaries_preserve_other_rules(fixture_sql: Path, amount
 def test_duplicate_email_with_surrounding_whitespace_changes_baseline(
     fixture_sql: Path, whitespace: str
 ) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute(
             "INSERT INTO users VALUES (4, 'Duplicate Brian', ?)",
             (f"{whitespace}BRIAN@example.com{whitespace}",),
@@ -179,7 +179,7 @@ def test_duplicate_email_with_surrounding_whitespace_changes_baseline(
 @pytest.mark.data
 @pytest.mark.parametrize("name", ["", "  ", "\t", "\n", " \t\r\n "])
 def test_blank_user_name_changes_only_its_rule(fixture_sql: Path, name: str) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO users VALUES (4, ?, 'casey@example.com')", (name,))
         results = {result.name: result for result in evaluate_rules(connection)}
     assert results["blank_user_names"].actual == 1
@@ -190,7 +190,7 @@ def test_blank_user_name_changes_only_its_rule(fixture_sql: Path, name: str) -> 
 @pytest.mark.data
 @pytest.mark.parametrize("email", ["", " ", "\t", "\n", "\r", "\v", "\f", " \t\r\n "])
 def test_blank_email_changes_only_its_rule(fixture_sql: Path, email: str) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO users VALUES (4, 'Carla', ?)", (email,))
         results = {result.name: result for result in evaluate_rules(connection)}
 
@@ -202,7 +202,7 @@ def test_blank_email_changes_only_its_rule(fixture_sql: Path, email: str) -> Non
 @pytest.mark.data
 @pytest.mark.parametrize("email", ["carla@example.com", " \tCARLA@example.com\r\n"])
 def test_nonblank_email_preserves_baseline(fixture_sql: Path, email: str) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO users VALUES (4, 'Carla', ?)", (email,))
         results = evaluate_rules(connection)
 
@@ -212,7 +212,7 @@ def test_nonblank_email_preserves_baseline(fixture_sql: Path, email: str) -> Non
 
 @pytest.mark.data
 def test_blank_emails_count_rows_and_duplicate_groups_independently(fixture_sql: Path) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.executemany(
             "INSERT INTO users VALUES (?, 'New user', ?)",
             [
@@ -234,7 +234,7 @@ def test_blank_emails_count_rows_and_duplicate_groups_independently(fixture_sql:
 
 @pytest.mark.data
 def test_blank_user_name_rule_counts_each_bad_row(fixture_sql: Path) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.executemany(
             "INSERT INTO users VALUES (?, ?, ?)",
             [
@@ -251,7 +251,7 @@ def test_blank_user_name_rule_counts_each_bad_row(fixture_sql: Path) -> None:
 
 @pytest.mark.data
 def test_unknown_order_status_changes_only_its_rule(fixture_sql: Path) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("UPDATE orders SET status = 'UNKNOWN' WHERE id = 3")
         results = {result.name: result for result in evaluate_rules(connection)}
     assert results["invalid_order_statuses"].actual == 1
@@ -264,7 +264,7 @@ def test_unknown_order_status_changes_only_its_rule(fixture_sql: Path) -> None:
 @pytest.mark.data
 @pytest.mark.parametrize("order_id", [999, None], ids=["unknown-order", "missing-order-id"])
 def test_orphan_payment_changes_only_its_rule(fixture_sql: Path, order_id: int | None) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO payments VALUES (2, ?, 'SUCCESS')", (order_id,))
         results = {result.name: result for result in evaluate_rules(connection)}
     assert results["orphan_payments"].actual == 1
@@ -274,7 +274,7 @@ def test_orphan_payment_changes_only_its_rule(fixture_sql: Path, order_id: int |
 
 @pytest.mark.data
 def test_unknown_payment_status_changes_only_its_rule(fixture_sql: Path) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO payments VALUES (2, 3, 'PENDING')")
         results = {result.name: result for result in evaluate_rules(connection)}
     assert results["invalid_payment_statuses"].actual == 1
@@ -295,7 +295,7 @@ def test_payment_status_controls_paid_order_coverage(
     invalid_statuses: int,
     paid_without_payment: int,
 ) -> None:
-    with load_fixture(fixture_sql) as connection:
+    with closing(load_fixture(fixture_sql)) as connection:
         connection.execute("INSERT INTO payments VALUES (2, 2, ?)", (payment_status,))
         results = {result.name: result for result in evaluate_rules(connection)}
 
