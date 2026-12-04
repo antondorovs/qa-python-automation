@@ -372,3 +372,31 @@ def test_orphan_payments_count_rows_and_clear_after_order_repairs(fixture_sql: P
         connection.execute("UPDATE payments SET order_id = 999 WHERE id = 4")
         results = {result.name: result.actual for result in evaluate_rules(connection)}
         assert results == BASELINE
+
+
+@pytest.mark.data
+def test_duplicate_email_counts_groups_until_each_is_resolved(fixture_sql: Path) -> None:
+    with closing(load_fixture(fixture_sql)) as connection:
+        connection.executemany(
+            "INSERT INTO users VALUES (?, 'New user', ?)",
+            [
+                (4, "casey@example.com"),
+                (5, " CASEY@example.com "),
+                (6, "casey@EXAMPLE.COM"),
+                (7, "drew@example.com"),
+                (8, "DREW@example.com"),
+            ],
+        )
+        results = {result.name: result.actual for result in evaluate_rules(connection)}
+        assert results == BASELINE | {"duplicate_emails": BASELINE["duplicate_emails"] + 2}
+
+        for user_id, extra_groups in [(4, 2), (5, 1), (8, 0)]:
+            connection.execute(
+                "UPDATE users SET email = ? WHERE id = ?",
+                (f"unique{user_id}@example.com", user_id),
+            )
+            results = {result.name: result.actual for result in evaluate_rules(connection)}
+            assert results == BASELINE | {
+                "duplicate_emails": BASELINE["duplicate_emails"] + extra_groups,
+            }
+        assert results == BASELINE
