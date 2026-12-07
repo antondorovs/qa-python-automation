@@ -400,3 +400,33 @@ def test_duplicate_email_counts_groups_until_each_is_resolved(fixture_sql: Path)
                 "duplicate_emails": BASELINE["duplicate_emails"] + extra_groups,
             }
         assert results == BASELINE
+
+
+@pytest.mark.data
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("users", "name"),
+        ("users", "email"),
+        ("orders", "status"),
+        ("orders", "amount"),
+        ("payments", "status"),
+    ],
+)
+def test_required_fields_reject_null_without_changing_fixture(
+    fixture_sql: Path, table: str, column: str
+) -> None:
+    with closing(load_fixture(fixture_sql)) as connection:
+        before = {
+            name: connection.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+            for name in ("users", "orders", "payments")
+        }
+        with pytest.raises(sqlite3.IntegrityError, match="NOT NULL constraint failed"):
+            connection.execute(f"UPDATE {table} SET {column} = NULL WHERE id = 1")
+        after = {
+            name: connection.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+            for name in before
+        }
+        assert after == before
+        assert {result.name: result.actual for result in evaluate_rules(connection)} == BASELINE
