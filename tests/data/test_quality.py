@@ -430,3 +430,22 @@ def test_required_fields_reject_null_without_changing_fixture(
         }
         assert after == before
         assert {result.name: result.actual for result in evaluate_rules(connection)} == BASELINE
+
+
+@pytest.mark.data
+@pytest.mark.contract
+@pytest.mark.parametrize("table", ["users", "orders", "payments"])
+def test_duplicate_primary_key_rejection_preserves_fixture(fixture_sql: Path, table: str) -> None:
+    with closing(load_fixture(fixture_sql)) as connection:
+        before = {
+            name: connection.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+            for name in ("users", "orders", "payments")
+        }
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
+            connection.execute(f"INSERT INTO {table} SELECT * FROM {table} WHERE id = 1")
+        after = {
+            name: connection.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+            for name in before
+        }
+        assert after == before
+        assert {result.name: result.actual for result in evaluate_rules(connection)} == BASELINE
