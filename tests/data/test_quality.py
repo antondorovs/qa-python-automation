@@ -449,3 +449,37 @@ def test_duplicate_primary_key_rejection_preserves_fixture(fixture_sql: Path, ta
         }
         assert after == before
         assert {result.name: result.actual for result in evaluate_rules(connection)} == BASELINE
+
+
+@pytest.mark.data
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param(
+            "INSERT INTO users VALUES (4, 'Casey', 'casey@example.com'), "
+            "(1, 'Duplicate', 'duplicate@example.com')",
+            id="users",
+        ),
+        pytest.param(
+            "INSERT INTO orders VALUES (5, 1, 'NEW', 25), (1, 1, 'NEW', 25)", id="orders"
+        ),
+        pytest.param(
+            "INSERT INTO payments VALUES (2, 1, 'SUCCESS'), (1, 1, 'SUCCESS')", id="payments"
+        ),
+    ],
+)
+def test_duplicate_key_in_batch_rolls_back_earlier_rows(fixture_sql: Path, statement: str) -> None:
+    with closing(load_fixture(fixture_sql)) as connection:
+        before = {
+            name: connection.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+            for name in ("users", "orders", "payments")
+        }
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
+            connection.execute(statement)
+        after = {
+            name: connection.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+            for name in before
+        }
+        assert after == before
+        assert {result.name: result.actual for result in evaluate_rules(connection)} == BASELINE
