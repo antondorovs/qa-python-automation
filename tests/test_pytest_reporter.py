@@ -388,3 +388,39 @@ def test_collection_abort_replaces_previous_success_report(tmp_path: Path) -> No
     assert "Quality gate: **ready**" not in markdown
     assert "**interrupted** `test_valid.py::test_ok`" in markdown
     assert "1 interrupted test(s)" in markdown
+
+
+def test_keyboard_interrupt_preserves_completed_and_unrun_results(tmp_path: Path) -> None:
+    (tmp_path / "test_interrupt.py").write_text(
+        "def test_completed():\n    pass\n"
+        "def test_interrupt():\n    raise KeyboardInterrupt()\n"
+        'def test_remaining():\n    raise AssertionError("must not run")\n',
+        encoding="utf-8",
+    )
+
+    completed = _run_reporter(tmp_path)
+
+    assert completed.returncode == 2, completed.stdout + completed.stderr
+    output = tmp_path / "qa-report"
+    summary = json.loads((output / "qa-summary.json").read_text(encoding="utf-8"))
+    assert summary["total"] == 3
+    assert summary["passed"] == 1
+    assert summary["interrupted"] == 2
+    assert summary["failed"] == summary["skipped"] == 0
+    assert summary["pass_rate"] == 33.33
+    assert summary["quality_gate"] == {
+        "status": "blocked", "reasons": ["2 interrupted test(s)"],
+    }
+    results = {test["nodeid"]: test for test in summary["tests"]}
+    assert results["test_interrupt.py::test_completed"]["status"] == "passed"
+    assert results["test_interrupt.py::test_interrupt"]["status"] == "interrupted"
+    remaining = results["test_interrupt.py::test_remaining"]
+    assert remaining["status"] == "interrupted"
+    assert remaining["duration_ms"] == 0
+    assert remaining["error"] is None
+    markdown = (output / "qa-summary.md").read_text(encoding="utf-8")
+    assert "Quality gate: **blocked**" in markdown
+    assert "2 interrupted test(s)" in markdown
+    assert "**passed** `test_interrupt.py::test_completed`" in markdown
+    assert "**interrupted** `test_interrupt.py::test_interrupt`" in markdown
+    assert "**interrupted** `test_interrupt.py::test_remaining`" in markdown
