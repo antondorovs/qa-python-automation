@@ -355,3 +355,36 @@ def test_non_ascii_failure_is_readable_in_saved_reports(tmp_path: Path) -> None:
     assert message in raw_json
     markdown = (output / "qa-summary.md").read_text(encoding="utf-8")
     assert f"Failure: AssertionError: {message}" in markdown
+
+
+def test_collection_abort_replaces_previous_success_report(tmp_path: Path) -> None:
+    (tmp_path / "test_valid.py").write_text("def test_ok():\n    pass\n", encoding="utf-8")
+    output = tmp_path / "qa-report"
+    successful = _run_reporter(tmp_path)
+    assert successful.returncode == 0, successful.stdout + successful.stderr
+    before = json.loads((output / "qa-summary.json").read_text(encoding="utf-8"))
+    assert before["quality_gate"] == {"status": "ready", "reasons": []}
+
+    (tmp_path / "test_broken.py").write_text("def test_broken(:\n    pass\n", encoding="utf-8")
+
+    completed = _run_reporter(tmp_path)
+
+    assert completed.returncode == 2, completed.stdout + completed.stderr
+    summary = json.loads((output / "qa-summary.json").read_text(encoding="utf-8"))
+    assert summary["total"] == summary["interrupted"] == 1
+    assert summary["passed"] == summary["failed"] == summary["skipped"] == 0
+    assert summary["pass_rate"] == 0.0
+    assert summary["quality_gate"] == {
+        "status": "blocked", "reasons": ["1 interrupted test(s)"],
+    }
+    assert len(summary["tests"]) == 1
+    result = summary["tests"][0]
+    assert result["nodeid"] == "test_valid.py::test_ok"
+    assert result["status"] == "interrupted"
+    assert result["duration_ms"] == 0
+    assert result["error"] is None
+    markdown = (output / "qa-summary.md").read_text(encoding="utf-8")
+    assert "Quality gate: **blocked**" in markdown
+    assert "Quality gate: **ready**" not in markdown
+    assert "**interrupted** `test_valid.py::test_ok`" in markdown
+    assert "1 interrupted test(s)" in markdown
