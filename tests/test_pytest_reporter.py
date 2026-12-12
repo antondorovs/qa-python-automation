@@ -424,3 +424,32 @@ def test_keyboard_interrupt_preserves_completed_and_unrun_results(tmp_path: Path
     assert "**passed** `test_interrupt.py::test_completed`" in markdown
     assert "**interrupted** `test_interrupt.py::test_interrupt`" in markdown
     assert "**interrupted** `test_interrupt.py::test_remaining`" in markdown
+
+
+@pytest.mark.parametrize("mode", ["--collect-only", "--setup-only"])
+def test_debug_run_without_test_bodies_cannot_pass_quality_gate(tmp_path: Path, mode: str) -> None:
+    (tmp_path / "test_probe.py").write_text(
+        "from pathlib import Path\n"
+        'def test_probe():\n    Path("body-ran.txt").write_text("ran", encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+
+    completed = _run_reporter(tmp_path, mode)
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert not (tmp_path / "body-ran.txt").exists()
+    output = tmp_path / "qa-report"
+    summary = json.loads((output / "qa-summary.json").read_text(encoding="utf-8"))
+    assert summary["total"] == summary["interrupted"] == 1
+    assert summary["passed"] == summary["failed"] == summary["skipped"] == 0
+    assert summary["pass_rate"] == 0.0
+    assert summary["quality_gate"] == {
+        "status": "blocked", "reasons": ["1 interrupted test(s)"],
+    }
+    assert len(summary["tests"]) == 1
+    assert summary["tests"][0]["nodeid"] == "test_probe.py::test_probe"
+    assert summary["tests"][0]["status"] == "interrupted"
+    markdown = (output / "qa-summary.md").read_text(encoding="utf-8")
+    assert "Quality gate: **blocked**" in markdown
+    assert "Quality gate: **ready**" not in markdown
+    assert "**interrupted** `test_probe.py::test_probe`" in markdown
