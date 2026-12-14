@@ -38,7 +38,7 @@ class QaReporter:
             crash = getattr(report.longrepr, "reprcrash", None)
             if crash is not None:
                 error = f"{error}\n{crash.message}"
-            self.errors[nodeid] = error[-1000:]
+            self.errors.setdefault(nodeid, error[-1000:])
         elif report.skipped and self.outcomes.get(nodeid) != "failed":
             self.outcomes[nodeid] = "skipped"
         elif report.when == "call" and report.passed and self.outcomes.get(nodeid) != "failed":
