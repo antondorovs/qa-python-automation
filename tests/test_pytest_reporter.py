@@ -472,7 +472,10 @@ def test_debug_run_without_test_bodies_cannot_pass_quality_gate(tmp_path: Path, 
     assert "**interrupted** `test_probe.py::test_probe`" in markdown
 
 
-def test_internal_error_preserves_completed_results_and_blocks_reports(tmp_path: Path) -> None:
+@pytest.mark.parametrize("unrun_selected", [True, False], ids=["unrun-test", "all-passed"])
+def test_internal_error_preserves_completed_results_and_blocks_reports(
+    tmp_path: Path, unrun_selected: bool,
+) -> None:
     (tmp_path / "conftest.py").write_text(
         "import pytest\n"
         "@pytest.hookimpl(hookwrapper=True)\n"
@@ -488,27 +491,37 @@ def test_internal_error_preserves_completed_results_and_blocks_reports(tmp_path:
         encoding="utf-8",
     )
 
-    completed = _run_reporter(tmp_path)
+    completed = _run_reporter(tmp_path, *([] if unrun_selected else ["-k", "completed"]))
 
     assert completed.returncode == 3, completed.stdout + completed.stderr
     assert "runner plugin failed" in completed.stdout
     assert not (tmp_path / "remaining-ran.txt").exists()
     output = tmp_path / "qa-report"
     summary = json.loads((output / "qa-summary.json").read_text(encoding="utf-8"))
-    assert summary["total"] == summary["executed"] == 2
-    assert summary["passed"] == summary["interrupted"] == 1
+    assert summary["total"] == summary["executed"] == 1 + int(unrun_selected)
+    assert summary["passed"] == 1
+    assert summary["interrupted"] == int(unrun_selected)
     assert summary["failed"] == summary["skipped"] == 0
-    assert summary["pass_rate"] == 50.0
+    assert summary["pass_rate"] == (50.0 if unrun_selected else 100.0)
+    reason = "1 interrupted test(s)" if unrun_selected else "pytest exited with code 3"
     assert summary["quality_gate"] == {
-        "status": "blocked", "reasons": ["1 interrupted test(s)"],
+        "status": "blocked", "reasons": [reason],
     }
     results = {test["nodeid"]: test for test in summary["tests"]}
     assert results["test_internal.py::test_completed"]["status"] == "passed"
-    remaining = results["test_internal.py::test_remaining"]
-    assert remaining["status"] == "interrupted"
-    assert remaining["duration_ms"] == 0
-    assert remaining["error"] is None
+    if unrun_selected:
+        remaining = results["test_internal.py::test_remaining"]
+        assert remaining["status"] == "interrupted"
+        assert remaining["duration_ms"] == 0
+        assert remaining["error"] is None
+    else:
+        assert list(results) == ["test_internal.py::test_completed"]
     markdown = (output / "qa-summary.md").read_text(encoding="utf-8")
     assert "Quality gate: **blocked**" in markdown
     assert "**passed** `test_internal.py::test_completed`" in markdown
-    assert "**interrupted** `test_internal.py::test_remaining`" in markdown
+    assert reason in markdown
+    if unrun_selected:
+        assert "**interrupted** `test_internal.py::test_remaining`" in markdown
+    else:
+        assert "test_remaining" not in markdown
+        assert "Quality gate: **ready**" not in markdown
