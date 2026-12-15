@@ -149,7 +149,10 @@ def test_failure_excerpt_preserves_final_error(tmp_path: Path, context: str) -> 
 
 @pytest.mark.parametrize(
     "phase",
-    ["setup", "call", "teardown", "skip_teardown", "call_skip_teardown", "call_teardown"],
+    [
+        "setup", "call", "teardown", "skip_teardown", "call_skip_teardown",
+        "call_teardown", "setup_teardown",
+    ],
 )
 def test_real_pytest_failure_blocks_saved_reports(tmp_path: Path, phase: str) -> None:
     (tmp_path / "test_scenario.py").write_text(
@@ -158,8 +161,12 @@ def test_real_pytest_failure_blocks_saved_reports(tmp_path: Path, phase: str) ->
 phase = {phase!r}
 
 @pytest.fixture
-def resource():
-    if phase == "setup":
+def resource(request):
+    if phase == "setup_teardown":
+        def cleanup():
+            raise RuntimeError("teardown failure")
+        request.addfinalizer(cleanup)
+    if phase in ("setup", "setup_teardown"):
         raise RuntimeError("setup failure")
     yield
     if phase == "call_skip_teardown":
@@ -192,9 +199,12 @@ def test_case(resource):
         "skip_teardown": "teardown",
         "call_skip_teardown": "call",
         "call_teardown": "call",
+        "setup_teardown": "setup",
     }.get(phase, phase)
-    if phase == "call_teardown":
+    if phase in ("call_teardown", "setup_teardown"):
         assert "ERROR at teardown" in completed.stdout
+    if phase == "setup_teardown":
+        assert "ERROR at setup" in completed.stdout
     expected_error = f"{expected_phase} failure"
     assert expected_error in result["error"]
     markdown = (output / "qa-summary.md").read_text(encoding="utf-8")
