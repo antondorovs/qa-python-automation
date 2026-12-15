@@ -470,3 +470,45 @@ def test_debug_run_without_test_bodies_cannot_pass_quality_gate(tmp_path: Path, 
     assert "Quality gate: **blocked**" in markdown
     assert "Quality gate: **ready**" not in markdown
     assert "**interrupted** `test_probe.py::test_probe`" in markdown
+
+
+def test_internal_error_preserves_completed_results_and_blocks_reports(tmp_path: Path) -> None:
+    (tmp_path / "conftest.py").write_text(
+        "import pytest\n"
+        "@pytest.hookimpl(hookwrapper=True)\n"
+        "def pytest_runtest_protocol(item, nextitem):\n"
+        "    yield\n"
+        '    raise RuntimeError("runner plugin failed")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "test_internal.py").write_text(
+        "from pathlib import Path\n"
+        "def test_completed():\n    pass\n"
+        'def test_remaining():\n    Path("remaining-ran.txt").write_text("ran")\n',
+        encoding="utf-8",
+    )
+
+    completed = _run_reporter(tmp_path)
+
+    assert completed.returncode == 3, completed.stdout + completed.stderr
+    assert "runner plugin failed" in completed.stdout
+    assert not (tmp_path / "remaining-ran.txt").exists()
+    output = tmp_path / "qa-report"
+    summary = json.loads((output / "qa-summary.json").read_text(encoding="utf-8"))
+    assert summary["total"] == summary["executed"] == 2
+    assert summary["passed"] == summary["interrupted"] == 1
+    assert summary["failed"] == summary["skipped"] == 0
+    assert summary["pass_rate"] == 50.0
+    assert summary["quality_gate"] == {
+        "status": "blocked", "reasons": ["1 interrupted test(s)"],
+    }
+    results = {test["nodeid"]: test for test in summary["tests"]}
+    assert results["test_internal.py::test_completed"]["status"] == "passed"
+    remaining = results["test_internal.py::test_remaining"]
+    assert remaining["status"] == "interrupted"
+    assert remaining["duration_ms"] == 0
+    assert remaining["error"] is None
+    markdown = (output / "qa-summary.md").read_text(encoding="utf-8")
+    assert "Quality gate: **blocked**" in markdown
+    assert "**passed** `test_internal.py::test_completed`" in markdown
+    assert "**interrupted** `test_internal.py::test_remaining`" in markdown
