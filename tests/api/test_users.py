@@ -890,3 +890,37 @@ def test_unsupported_method_after_creation_preserves_users_and_next_id(
     assert second.status == 201
     assert second.body["id"] == 4
     assert client.request("GET", "/api/users").body == users_before + [second.body]
+
+
+@pytest.mark.api
+@pytest.mark.contract
+def test_utf8_json_user_round_trip_preserves_multibyte_text(base_url: str) -> None:
+    client = ApiClient(base_url)
+    users = client.request("GET", "/api/users").body
+    health = client.request("GET", "/api/health").body
+    name = "  Анна 李 👩‍💻  "
+    payload = json.dumps(
+        {"name": name, "email": " MULTIBYTE@example.com "}, ensure_ascii=False,
+    ).encode("utf-8")
+    request = Request(
+        f"{base_url}/api/users", data=payload, method="POST",
+        headers={"Content-Type": "application/json; charset=utf-8"},
+    )
+    expected = {
+        "id": health["next_user_id"], "name": name.strip(), "email": "multibyte@example.com",
+    }
+
+    with urlopen(request, timeout=5) as response:
+        body = response.read()
+        assert response.status == 201
+        assert response.headers.get_content_type() == "application/json"
+        assert response.headers.get_content_charset() == "utf-8"
+        assert response.headers["Content-Length"] == str(len(body))
+        assert json.loads(body) == expected
+
+    assert client.request("GET", f"/api/users/{expected['id']}").body == expected
+    assert client.request("GET", "/api/users").body == users + [expected]
+    assert client.request("GET", "/api/health").body == {
+        "status": "ok", "user_count": health["user_count"] + 1,
+        "next_user_id": health["next_user_id"] + 1,
+    }
