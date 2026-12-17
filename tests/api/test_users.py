@@ -924,3 +924,41 @@ def test_utf8_json_user_round_trip_preserves_multibyte_text(base_url: str) -> No
         "status": "ok", "user_count": health["user_count"] + 1,
         "next_user_id": health["next_user_id"] + 1,
     }
+
+
+@pytest.mark.api
+@pytest.mark.contract
+@pytest.mark.parametrize("method", ["GET", "POST", "OPTIONS"])
+def test_malformed_request_url_returns_json_without_changing_users(
+    base_url: str, method: str,
+) -> None:
+    client = ApiClient(base_url)
+    users = client.request("GET", "/api/users").body
+    health = client.request("GET", "/api/health").body
+    connection = HTTPConnection(base_url.removeprefix("http://"), timeout=5)
+    try:
+        connection.connect()
+        assert connection.sock is not None
+        connection.sock.sendall(
+            (f"{method} http://[::1/api/users HTTP/1.0\r\n"
+             "Host: localhost\r\nContent-Length: 0\r\n\r\n").encode("ascii")
+        )
+        response = HTTPResponse(connection.sock)
+        response.begin()
+        body = response.read()
+        assert response.status == 400
+        assert response.headers.get_content_type() == "application/json"
+        assert response.headers.get_content_charset() == "utf-8"
+        assert response.headers["Content-Length"] == str(len(body))
+        assert json.loads(body) == {"error": "Invalid request URL"}
+    finally:
+        connection.close()
+
+    assert client.request("GET", "/api/users").body == users
+    assert client.request("GET", "/api/health").body == health
+    created = client.request(
+        "POST", "/api/users", {"name": "Casey", "email": "casey@example.com"},
+    )
+    assert created.status == 201
+    assert created.body["id"] == health["next_user_id"]
+    assert client.request("GET", "/api/users").body == users + [created.body]

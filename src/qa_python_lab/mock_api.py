@@ -28,6 +28,16 @@ def _handler_factory() -> type[BaseHTTPRequestHandler]:
     ]
 
     class Handler(BaseHTTPRequestHandler):
+        def parse_request(self) -> bool:
+            if not super().parse_request():
+                return False
+            try:
+                urlsplit(self.path)
+            except ValueError:
+                self._json(400, {"error": "Invalid request URL"})
+                return False
+            return True
+
         def log_message(self, format: str, *args: object) -> None:
             pass
 

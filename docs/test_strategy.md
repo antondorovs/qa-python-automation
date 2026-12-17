@@ -22,6 +22,9 @@
   The API client returns no body for HEAD responses, including errors, even when
   headers advertise a JSON representation length. Subsequent GET requests still
   decode successful and failed JSON responses normally.
+  Malformed absolute request URLs return JSON 400 before routing instead of
+  disconnecting; raw HTTP checks cover GET, POST and OPTIONS and confirm that
+  rejection preserves users and the next ID.
 - **Data:** run SQL rules against an in-memory SQLite fixture. The baseline
   records known training defects; a separate test adds a defect to show that
   the rules detect drift. Order statuses are limited to `NEW` and `PAID`;
