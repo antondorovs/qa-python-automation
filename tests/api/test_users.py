@@ -962,3 +962,45 @@ def test_malformed_request_url_returns_json_without_changing_users(
     assert created.status == 201
     assert created.body["id"] == health["next_user_id"]
     assert client.request("GET", "/api/users").body == users + [created.body]
+
+
+@pytest.mark.api
+@pytest.mark.contract
+@pytest.mark.parametrize("method", ["GET", "POST", "OPTIONS"])
+def test_valid_absolute_request_url_preserves_routing_contract(
+    base_url: str, method: str,
+) -> None:
+    client = ApiClient(base_url)
+    users = client.request("GET", "/api/users").body
+    health = client.request("GET", "/api/health").body
+    created = {"id": health["next_user_id"], "name": "Casey", "email": "casey@example.com"}
+    payload = json.dumps({"name": " Casey ", "email": " CASEY@example.com "}).encode("utf-8")
+    connection = HTTPConnection(base_url.removeprefix("http://"), timeout=5)
+    try:
+        connection.request(
+            method, f"{base_url}/api/users?limit=1",
+            body=payload if method == "POST" else None,
+            headers={"Content-Type": "application/json"} if method == "POST" else {},
+        )
+        response = connection.getresponse()
+        body = response.read()
+        assert response.headers["Content-Length"] == str(len(body))
+        if method == "OPTIONS":
+            assert response.status == 204
+            assert response.headers["Allow"] == "GET, POST, OPTIONS"
+            assert body == b""
+        else:
+            assert response.status == (201 if method == "POST" else 200)
+            assert response.headers.get_content_type() == "application/json"
+            assert json.loads(body) == (created if method == "POST" else users[:1])
+    finally:
+        connection.close()
+
+    expected_users = users + [created] if method == "POST" else users
+    assert client.request("GET", "/api/users").body == expected_users
+    assert client.request("GET", "/api/health").body == {
+        "status": "ok", "user_count": len(expected_users),
+        "next_user_id": health["next_user_id"] + int(method == "POST"),
+    }
+    if method == "POST":
+        assert client.request("GET", f"/api/users/{created['id']}").body == created
